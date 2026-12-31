@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Переводчик PDF</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f8;--card:#fff;--ink:#182230;--mute:#64748b;--line:#dde3ea;--acc:#2563eb;--soft:#eef4ff}
+@media(prefers-color-scheme:dark){:root{--bg:#0f141c;--card:#171e29;--ink:#e7ecf3;--mute:#94a3b8;--line:#2a3545;--acc:#4f8ff7;--soft:#1c2a42}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;display:grid;grid-template-columns:360px minmax(0,1fr);min-height:100vh}
+aside{background:var(--card);border-right:1px solid var(--line);padding:22px;position:sticky;top:0;height:100vh;overflow:auto}
+h1{font-size:22px;margin:0 0 16px}
+label{display:block;font-weight:600;margin:14px 0 6px}
+input,select,textarea,button,.btn{font:inherit;width:100%;min-height:44px;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+:focus-visible,label:focus-within{outline:2px solid var(--acc);outline-offset:2px}
+.hint{display:block;color:var(--mute);font-size:13px;font-weight:400;margin-top:4px}
+.vh{position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0}
+#drop{border:1.5px dashed var(--acc);background:var(--soft);border-radius:14px;padding:20px;text-align:center;cursor:pointer}
+#drop.over{border-style:solid}
+button,.btn{cursor:pointer;display:block;text-align:center;font-weight:600;margin:0}
+#go{background:var(--acc);border-color:var(--acc);color:#fff;margin-top:16px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+button:disabled{opacity:.4;cursor:default}
+a{color:var(--acc)}
+progress{width:100%;height:6px;accent-color:var(--acc)}
+#status{margin:14px 0 4px}
+details{border-top:1px solid var(--line);padding:10px 0}
+summary{cursor:pointer;font-weight:600;padding:4px 0}
+ol{padding-left:20px}
+#out{padding:24px;display:grid;gap:24px;grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr));align-content:start}
+#out:empty::before{content:"Здесь появятся переведённые страницы";grid-column:1/-1;text-align:center;color:var(--mute);padding:15vh 20px;border:1.5px dashed var(--line);border-radius:16px}
+figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+figure img{display:block;width:100%;background:#fff}
+figcaption{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px}
+figcaption button{width:auto;min-height:38px;padding:6px 12px;font-size:14px}
+@media(max-width:760px){body{display:block;font-size:16px}aside{position:static;height:auto;border:0;padding:18px}#out{padding:12px;gap:14px}#out:empty{display:none}}
+</style>
+</head>
+<body>
+<aside>
+<h1>Переводчик PDF</h1>
+<label for="key">Ключ доступа</label>
+<input type="password" id="key" placeholder="Вставьте ключ">
+<small class="hint">Бесплатно в <a href="https://aistudio.google.com/apikey" target="_blank">Google AI Studio</a>: «Create API key». Google может использовать ваши данные, не загружайте личные документы.</small>
+<label id="drop">📄 Выберите PDF<small class="hint">или перетащите файл сюда</small><input type="file" id="file" class="vh" accept="application/pdf"></label>
+<label for="lang">Перевести на</label>
+<select id="lang"><option>русский</option><option>английский</option><option>немецкий</option><option>французский</option><option>испанский</option><option>итальянский</option><option>польский</option><option>украинский</option><option>казахский</option><option>турецкий</option><option>китайский</option><option>японский</option></select>
+<button id="go">Перевести</button>
+<div class="row"><button id="stop" disabled>Остановить</button><button id="save" disabled>Скачать PDF</button></div>
+<p id="status" aria-live="polite">Вставьте ключ и выберите файл.</p>
+<progress id="bar" value="0" max="1"></progress>
+<details><summary>Настройки</summary>
+<div class="row"><label>С страницы<input type="number" id="from" min="1" value="1"></label><label>По страницу<input type="number" id="to" min="1"></label></div>
+<small class="hint">Большую книгу переводите частями по 50 страниц.</small>
+<label for="batch">Скорость</label>
+<select id="batch"><option value="1">Надёжно: 1 страница за запрос</option><option value="2" selected>Обычно: 2 страницы за запрос</option><option value="4">Быстрее: 4 страницы за запрос</option><option value="8">Экономия лимита: 8 страниц</option></select>
+<small class="hint">Меньше страниц обычно точнее, больше — экономит лимит.</small>
+<label for="gloss">Словарь и пожелания</label>
+<textarea id="gloss" rows="3" placeholder="invoice = счёт-фактура. Названия не переводить."></textarea>
+<small class="hint">Заполните до начала: после изменения перевод начнётся заново.</small></details>
+<details id="limit"><summary>Продолжить позже и лимит</summary>
+<div class="row"><button id="keep">Сохранить прогресс</button><label class="btn">Загрузить<input type="file" id="restore" class="vh" accept=".txt"></label></div>
+<p>Если лимит закончился:</p>
+<ol><li>Нажмите «Сохранить прогресс».</li><li>Подождите: дневной лимит обновляется в полночь по тихоокеанскому времени (зимой 11:00 по Москве).</li><li>Выберите тот же PDF, язык и словарь.</li><li>Нажмите «Загрузить», выберите файл прогресса, затем «Перевести».</li></ol>
+<p class="hint">Остаток: <a href="https://aistudio.google.com" target="_blank">AI Studio</a> → Dashboard → Rate Limit. Данные могут быть неполными.</p></details>
+<details><summary>Как пользоваться</summary><ol><li>Вставьте ключ.</li><li>Выберите PDF и язык.</li><li>Для проверки переведите 1–2 страницы (раздел «Настройки»).</li><li>Переведите остальное и нажмите «Скачать PDF».</li></ol></details>
+</aside>
+<main id="out"></main>
+
+<script>
+const $=id=>document.getElementById(id);
+const API='https://generativelanguage.googleapis.com/v1beta/';
+let done={},pdf=null,fileName='',fileId='',stop=false,busy=false,models=[],mi=0,db=null;
+if(!window.pdfjsLib||!window.jspdf)$('status').textContent='Не загрузились библиотеки. Проверьте интернет и обновите страницу.';
+else pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+try{$('key').value=localStorage.getItem('gkey')||''}catch(e){}
+let msg='',since=Date.now(),ctl=null;
+const say=t=>{msg=t;since=Date.now();$('status').textContent=t};
+setInterval(()=>{if(busy)$('status').textContent=msg+' ⏳ '+Math.round((Date.now()-since)/1000)+' с'},1000);
+window.onerror=m=>say('Ошибка программы: '+m);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+$('stop').onclick=()=>{stop=true;ctl?.abort();say('Останавливаю…')};
+try{const q=indexedDB.open('pdfperevod',1);q.onupgradeneeded=()=>q.result.createObjectStore('p');q.onsuccess=()=>db=q.result}catch(e){}
+const jobKey=()=>['v12',fileId,$('lang').value,$('gloss').value].join('|');
+function store(n,v){try{db.transaction('p','readwrite').objectStore('p').put(v,jobKey()+'|'+n)}catch(e){}}
+const load=n=>new Promise(res=>{try{const q=db.transaction('p').objectStore('p').get(jobKey()+'|'+n);q.onsuccess=()=>res(q.result);q.onerror=()=>res()}catch(e){res()}});
+
+function show(n){
+ let f=$('p'+n);
+ if(!f){
+  f=document.createElement('figure');f.id='p'+n;f.dataset.n=n;
+  f.innerHTML='<img alt="Страница '+n+'"><figcaption></figcaption>';
+  $('out').insertBefore(f,[...$('out').children].find(x=>+x.dataset.n>n)||null);
+ }
+ const p=done[n],img=f.firstChild,cap=f.lastChild;
+ img.src=p.out;cap.textContent='Страница '+n+(p.warn?' (не переведена, попробуйте заново)':'');
+ const button=(t,fn)=>{const x=document.createElement('button');x.textContent=t;x.onclick=fn;x.title=t==='Перевести заново'?'Перевести эту страницу ещё раз (расходует лимит)':'Переключить между оригиналом и переводом';cap.appendChild(x)};
+ button('Оригинал / перевод',()=>img.src=img.src===p.out?p.orig:p.out);
+ button('Перевести заново',()=>run([n],true));
+}
+function reset(){done={};$('out').innerHTML='';$('save').disabled=true;$('bar').value=0}
+async function openFile(file){
+ if(!file||busy)return;
+ reset();pdf=null;say('Открываю файл…');
+ try{
+  pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false,cMapUrl:'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/',cMapPacked:true}).promise;
+  fileName=file.name;fileId=file.name+file.size+file.lastModified;
+  $('from').value=1;$('to').value=$('to').max=$('from').max=pdf.numPages;
+  say(`${file.name}: страниц ${pdf.numPages}. Можно переводить.`);
+ }catch(e){say('Не удалось открыть PDF. Возможно, он защищён паролем или повреждён.')}
+}
+$('file').onchange=e=>openFile(e.target.files[0]);
+$('lang').onchange=$('gloss').onchange=reset;
+const drop=$('drop');
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
+drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');openFile(e.dataTransfer.files[0])};
+window.onbeforeunload=e=>{if(busy){e.preventDefault();e.returnValue=''}};
+
+async function loadModels(key){
+ const r=await fetch(API+'models?pageSize=200',{headers:{'x-goog-api-key':key}});
+ if(!r.ok)throw Error('Google не принял ключ. Проверьте, что он скопирован полностью (код '+r.status+').');
+ const ver=n=>parseFloat((n.match(/gemini-(\d+(\.\d+)?)/)||[])[1])||0;
+ models=(await r.json()).models
+  .filter(m=>/gemini-[\d.]+-flash/.test(m.name)&&!/image|tts|live|audio|preview|exp/.test(m.name)&&m.supportedGenerationMethods.includes('generateContent'))
+  .map(m=>m.name)
+  .sort((a,b)=>a.includes('lite')-b.includes('lite')||ver(b)-ver(a));
+ mi=0;
+ if(!models.length)throw Error('Для этого ключа нет подходящих моделей.');
+}
+
+async function ask(key,parts){
+ let waits=0;
+ while(true){
+  if(stop)throw Error('Остановлено.');
+  const name=models[mi].replace('models/','');
+  say(msg.split(' | ')[0]+' | жду ответ модели '+name);
+  ctl=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),150000);
+  let r,raw;
+  try{
+   r=await fetch(API+models[mi]+':generateContent',{method:'POST',signal:ctl.signal,headers:{'Content-Type':'application/json','x-goog-api-key':key},
+    body:JSON.stringify({contents:[{parts}],generationConfig:{responseMimeType:'application/json'}})});
+   raw=await r.text();
+  }catch(e){
+   if(stop)throw Error('Остановлено.');
+   if(!navigator.onLine){say('Нет интернета, жду подключения…');while(!navigator.onLine&&!stop)await sleep(2000);continue}
+   if(mi<models.length-1){mi++;say(msg.split(' | ')[0]+' | нет ответа, пробую другую модель');continue}
+   mi=0;
+   throw Error(e.name==='AbortError'?'Не удалось разобрать: сервис не ответил за 150 секунд. Выберите 1 страницу за запрос.':'Нет связи с Google. Проверьте интернет, VPN и блокировщики рекламы. ('+e.message+')');
+  }finally{clearTimeout(timer)}
+  if(r.ok){
+   try{
+    const d=JSON.parse(raw);
+    const t=d.candidates[0].content.parts.filter(p=>!p.thought).map(p=>p.text||'').join('');
+    const j=JSON.parse(t);
+    return Array.isArray(j)?j:j.blocks||[];
+   }catch(e){say(msg.split(' | ')[0]+' | ответ повреждён, повторяю');if(++waits>2)throw Error('Не удалось разобрать ответ для этой страницы. Нажмите «Перевести» ещё раз.');continue}
+  }
+  if([429,404,500,503].includes(r.status)){
+   if(mi<models.length-1){mi++;say('Лимит или перегрузка, пробую другую модель…');continue}
+   if(++waits<=4){mi=0;say('Бесплатный лимит: жду минуту…');for(let i=0;i<60&&!stop;i++)await sleep(1000);continue}
+   throw Error('Бесплатный лимит исчерпан. Скачайте готовые страницы или нажмите «Перевести» позже: готовые страницы сохранены.');
+  }
+  let why='';try{why=JSON.parse(raw).error.message}catch(e){}
+  throw Error('Ошибка Google '+r.status+': '+why);
+ }
+}
+
+// есть ли в прямоугольнике сплошная линия (граница ячейки)
+function ruled(ctx,x,y,w,h,vert){
+ w=Math.max(1,Math.round(w));h=Math.max(1,Math.round(h));
+ const d=ctx.getImageData(x,y,w,h).data,n=vert?w:h,len=vert?h:w;
+ const lum=(i,j)=>{const k=((vert?j:i)*w+(vert?i:j))*4;return d[k]*.3+d[k+1]*.6+d[k+2]*.1};
+ let max=0;for(let k=0;k<d.length;k+=4)max=Math.max(max,d[k]*.3+d[k+1]*.6+d[k+2]*.1);
+ for(let i=0;i<n;i++){let dark=0;for(let j=0;j<len;j++)if(lum(i,j)<max-40)dark++;if(dark>len*.9)return true}
+ return false;
+}
+
+function getLines(tc,vp,bg){
+ const lines=[];
+ for(const it of tc.items){
+  if(!it.str.trim())continue;
+  const m=pdfjsLib.Util.transform(vp.transform,it.transform);
+  const h=Math.hypot(m[2],m[3]),x=m[4],y=m[5],w=it.width*vp.scale;
+  if(Math.abs(m[1])>h*.05)continue;
+  const l=lines[lines.length-1];
+  if(l&&Math.abs(l.h-h)<h*.5&&Math.abs(l.base-y)<h*.3&&x-l.x1<h&&x>=l.x0&&!ruled(bg,l.x1-1,l.base-l.h*.9,x-l.x1+2,l.h*1.1,true)){
+   l.text+=(x-l.x1>h*.15?' ':'')+it.str;l.x1=Math.max(l.x1,x+w);
+  }else lines.push({text:it.str,x0:x,x1:x+w,y0:y-h*.85,y1:y+h*.25,base:y,h});
+ }
+ return lines;
+}
+
+function joinCaps(lines){
+ for(const cap of lines.filter(l=>/^\p{L}{1,2}$/u.test(l.text.trim()))){
+  const beside=lines.filter(m=>m!==cap&&cap.h>m.h*1.7&&m.y0<cap.y1&&m.y1>cap.y0&&m.x0>=cap.x1-cap.h*.2&&m.x0-cap.x1<cap.h*.7).sort((a,z)=>a.y0-z.y0);
+  if(!beside.length)continue;
+  beside[0].text=cap.text.trim()+beside[0].text;beside[0].cap=cap;
+  beside.forEach(m=>m.x0=cap.x0);
+  lines=lines.filter(l=>l!==cap);
+ }
+ return lines;
+}
+
+function getParas(lines,bg){
+ const out=[];
+ for(const l of lines){
+  const p=out.find(p=>{const q=p.rects[p.rects.length-1],gap=l.base-q.base;
+   if(q.text===q.text.toUpperCase()&&/\p{Lu}{3}/u.test(q.text)&&l.text!==l.text.toUpperCase())return false;
+   const wide=q.x1-q.x0>q.h*18;
+   const top=q.base+q.h*.15,x=Math.max(q.x0,l.x0),w=Math.min(q.x1,l.x1)-x;
+   return gap>q.h*.5&&gap<q.h*(wide?2.6:1.7)&&!(w>0&&ruled(bg,x,top,w,l.base-l.h*.75-top))&&Math.abs(l.h-q.h)<q.h*.12&&l.x0<p.x1&&l.x1>p.x0&&(Math.abs(l.x0-p.x0)<q.h*2.5||Math.abs(l.x0+l.x1-p.x0-p.x1)<q.h*2)&&!/^\s*([•▪◦●–—]|\d{1,2}[.)])\s/.test(l.text)&&!(q.x1<p.x1-q.h*4&&/[.!?:]$/.test(q.text.trim()))});
+  if(!p){out.push({rects:[l],text:l.text,x0:l.x0,x1:l.x1,y0:l.y0,y1:l.y1,h:l.h});continue}
+  p.text=/[a-zа-я]-$/i.test(p.text)?p.text.slice(0,-1)+l.text:p.text+' '+l.text;
+  p.rects.push(l);p.x0=Math.min(p.x0,l.x0);p.x1=Math.max(p.x1,l.x1);p.y1=Math.max(p.y1,l.y1);
+ }
+ return out;
+}
+
+function bgColor(ctx,r){
+ const W=ctx.canvas.width,H=ctx.canvas.height,count={};
+ const add=(x,y)=>{
+  const d=ctx.getImageData(Math.max(0,Math.min(W-1,x)),Math.max(0,Math.min(H-1,y)),1,1).data;
+  const k=[d[0],d[1],d[2]].map(v=>Math.min(255,Math.round(v/8)*8)).join();
+  count[k]=(count[k]||0)+1;
+ };
+ for(let i=0;i<=12;i++){
+  const x=r.x0+(r.x1-r.x0)*i/12,y=r.y0+(r.y1-r.y0)*i/12;
+  add(x,r.y0-2);add(x,r.y1+2);add(r.x0-3,y);add(r.x1+3,y);
+ }
+ return 'rgb('+Object.keys(count).sort((a,b)=>count[b]-count[a])[0]+')';
+}
+
+function drawText(ctx,b){
+ const family={serif:'"Times New Roman",serif',mono:'"Courier New",monospace'}[b.font]||'Arial,sans-serif';
+ const tokens=String(b.text).match(/\n|[^\S\n]+|[\u3040-\u9fff]|[^\s\u3040-\u9fff]+/g)||[];
+ const W=b.x1-b.x0,H=b.y1-b.y0;
+ let size=b.size,rows;
+ while(true){
+  ctx.font=(b.italic?'italic ':'')+(b.bold?'bold ':'')+size+'px '+family;
+  rows=[''];let wide=false;
+  for(const t of tokens){
+   const i=rows.length-1;
+   if(t==='\n'){rows.push('');continue}
+   if(rows[i].trim()&&t.trim()&&ctx.measureText(rows[i]+t).width>W)rows.push(t);else rows[i]+=t;
+   if(ctx.measureText(t.trim()).width>W)wide=true;
+  }
+  if((!wide&&(rows.length-1)*size*1.15+size<=H)||size<=5)break;
+  size*=.95;
+ }
+ ctx.save();ctx.beginPath();ctx.rect(b.x0-2,b.y0-2,W+4,H+4);ctx.clip();
+ ctx.fillStyle=b.color||'#000';ctx.textBaseline='top';
+ ctx.textAlign=['center','right'].includes(b.align)?b.align:'left';
+ const x=ctx.textAlign==='center'?b.x0+W/2:ctx.textAlign==='right'?b.x1:b.x0;
+ let used=0;
+ rows.forEach((t,i)=>{ctx.fillText(t.trim(),x,b.y0+i*size*1.15,W);used=Math.max(used,ctx.measureText(t.trim()).width)});
+ ctx.restore();
+ if(ctx.textAlign==='left')b.x1=b.x0+Math.min(W,used);
+ b.y1=Math.min(b.y1,b.y0+(rows.length-1)*size*1.15+size*1.1);
+}
+
+const area=r=>Math.max(0,r.x1-r.x0)*Math.max(0,r.y1-r.y0);
+const cross=(a,b)=>area({x0:Math.max(a.x0,b.x0),x1:Math.min(a.x1,b.x1),y0:Math.max(a.y0,b.y0),y1:Math.min(a.y1,b.y1)});
+const covers=(a,b)=>cross(a,b)>.3*Math.min(area(a),area(b));
+
+function clean(ctx,x,y,w,h,bg){
+ const c=bg.match(/\d+/g).map(Number);
+ const d=ctx.getImageData(x,y,Math.max(1,w),Math.max(1,h)).data;
+ let bad=0;
+ for(let i=0;i<d.length;i+=4)if(Math.abs(d[i]-c[0])+Math.abs(d[i+1]-c[1])+Math.abs(d[i+2]-c[2])>48)bad++;
+ return bad<d.length/4*.004;
+}
+
+function fitArea(ctx,b,others,pageRight,pageBottom){
+ const bg=b.rects[0].bg,step=Math.max(3,b.size*.4);
+ let right=pageRight;
+ for(const o of others)if(o.y0<b.y1&&o.y1>b.y0&&o.x0>b.x0+b.size)right=Math.min(right,o.x0-b.size*.5);
+ if(!['center','right'].includes(b.align))
+  while(b.x1+step<=right&&clean(ctx,b.x1+2,b.y0,step,b.y1-b.y0,bg))b.x1+=step;
+ let bottom=pageBottom;
+ for(const o of others)if(o.x0<b.x1&&o.x1>b.x0&&o.y0>b.y0+b.size*.6)bottom=Math.min(bottom,o.y0-b.size*.15);
+ const max=Math.min(bottom,b.y1+(b.y1-b.y0)*.6+b.size);
+ while(b.y1+step<=max&&clean(ctx,b.x0,b.y1+2,b.x1-b.x0,step,bg))b.y1+=step;
+ b.y1=Math.max(b.y0+b.size*.8,Math.min(b.y1,bottom));
+}
+
+async function prepare(n){
+ const page=await pdf.getPage(n),pt=page.getViewport({scale:1});
+ const vp=page.getViewport({scale:Math.min(2,(innerWidth<800?1600:2000)/Math.max(pt.width,pt.height))});
+ const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;
+ const ctx=c.getContext('2d',{willReadFrequently:true});
+ await page.render({canvasContext:ctx,viewport:vp}).promise;
+ const bare=document.createElement('canvas');bare.width=c.width;bare.height=c.height;
+ const P=CanvasRenderingContext2D.prototype,fill=P.fillText,stroke=P.strokeText;
+ P.fillText=P.strokeText=()=>{};
+ try{await page.render({canvasContext:bare.getContext('2d',{willReadFrequently:true}),viewport:vp}).promise}
+ finally{P.fillText=fill;P.strokeText=stroke}
+ const bg=bare.getContext('2d');
+ return {n,pt,c,ctx,bare,lines:getParas(joinCaps(getLines(await page.getTextContent(),vp,bg)),bg),orig:c.toDataURL('image/jpeg',.85)};
+}
+
+function erase(pg,r){
+ const {ctx,bare}=pg,W=bare.width,H=bare.height,pad=Math.max(2,(r.y1-r.y0)*.08);
+ const x=Math.max(0,Math.floor(r.x0-pad)),y=Math.max(0,Math.floor(r.y0-pad));
+ const w=Math.min(W-x,Math.ceil(r.x1-r.x0+pad*2)),h=Math.min(H-y,Math.ceil(r.y1-r.y0+pad*2));
+ if(w<1||h<1)return;
+ const now=ctx.getImageData(x,y,w,h),d=now.data;
+ if(r.base!==undefined){
+  const b=bare.getContext('2d').getImageData(x,y,w,h);
+  let diff=0;
+  for(let i=0;i<d.length;i+=4)if(Math.abs(d[i]-b.data[i])+Math.abs(d[i+1]-b.data[i+1])+Math.abs(d[i+2]-b.data[i+2])>48)diff++;
+  if(diff>w*h*.01)return ctx.putImageData(b,x,y);
+ }
+ // надпись внутри картинки: плавно закрашиваем цветами соседних точек
+ const top=ctx.getImageData(x,Math.max(0,y-2),w,1).data,low=ctx.getImageData(x,Math.min(H-1,y+h+1),w,1).data;
+ for(let j=0;j<h;j++)for(let i=0;i<w;i++)for(let k=0;k<3;k++)d[(j*w+i)*4+k]=top[i*4+k]+(low[i*4+k]-top[i*4+k])*j/h;
+ ctx.putImageData(now,x,y);
+}
+
+function paint(pg,blocks){
+ const {c,ctx,lines}=pg,todo=[],used=new Set();
+ const hasIds=b=>b.ids&&b.ids.length;
+ blocks.forEach(b=>{if(b.id!=null&&b.id!=='')b.ids=[b.id]});
+ for(const b of [...blocks].sort((a,z)=>!!hasIds(z)-!!hasIds(a))){
+  if(!b.text)continue;
+  let rects=[];
+  for(const i of b.ids||[])if(lines[i]&&!used.has(+i)){used.add(+i);rects.push(...lines[i].rects.flatMap(r=>r.cap?[r,r.cap]:[r]))}
+  if(!rects.length){
+   if(hasIds(b)||!b.box||b.box.length!==4)continue;
+   const [y0,x0,y1,x1]=b.box;
+   const r={x0:x0*c.width/1000,x1:x1*c.width/1000,y0:y0*c.height/1000,y1:y1*c.height/1000};
+   r.h=(r.y1-r.y0)/Math.max(1,String(b.text).split('\n').length)*.8;
+   if(lines.some(l=>covers(r,l))||todo.some(o=>covers(r,o)))continue;
+   rects=[r];
+  }
+  const hs=rects.map(r=>r.h).sort((a,z)=>a-z);
+  Object.assign(b,{rects,size:hs[hs.length>>1],x0:Math.min(...rects.map(r=>r.x0)),x1:Math.max(...rects.map(r=>r.x1)),
+   y0:Math.min(...rects.map(r=>r.y0)),y1:Math.max(...rects.map(r=>r.y1))});
+  rects.forEach(r=>r.bg=bgColor(ctx,r));
+  const lum=a=>a[0]*.3+a[1]*.6+a[2]*.1;
+  const back=lum(rects[0].bg.match(/\d+/g).map(Number));
+  const hex=/^#([0-9a-f]{6})$/i.exec(b.color||'');
+  const front=hex?lum([0,2,4].map(i=>parseInt(hex[1].substr(i,2),16))):0;
+  if(Math.abs(front-back)<80)b.color=back>128?'#000':'#fff';
+  todo.push(b);
+ }
+ todo.sort((a,z)=>a.y0-z.y0||a.x0-z.x0);
+ const kept=lines.filter((l,i)=>!used.has(i));
+ const right=Math.max(c.width*.9,...lines.map(l=>l.x1));
+ todo.forEach(b=>b.rects.forEach(r=>erase(pg,r)));
+ todo.forEach(b=>{fitArea(ctx,b,[...todo.filter(o=>o!==b),...kept],Math.min(right,c.width-4),c.height*.98);drawText(ctx,b)});
+ done[pg.n]={w:pg.pt.width,h:pg.pt.height,orig:pg.orig,out:c.toDataURL('image/jpeg',.9),warn:!todo.length&&lines.length>0};
+ if(!done[pg.n].warn)store(pg.n,done[pg.n]);
+ show(pg.n);
+ c.width=c.height=pg.bare.width=pg.bare.height=0;
+}
+
+async function translate(group,key){
+ const parts=[{text:`You are a professional translator. Translate the pages into the language named in Russian as "${$('lang').value}". Natural, publication-quality text; keep terminology consistent across pages. Translate ALL text, skip nothing.
+User glossary and wishes: ${$('gloss').value||'none'}
+Each page is given as LINES from the PDF text layer [id, text, [ymin,xmin,ymax,xmax] 0-1000] followed by its image.
+Return JSON {"blocks":[{"p":pageNumber,"id":0,"box":[ymin,xmin,ymax,xmax],"text":"","color":"#rrggbb","bold":false,"italic":false,"font":"serif|sans|mono","align":"left|center|right"}]}.
+Each LINES entry is already a whole paragraph. Return exactly one block for every id; never merge or split entries. Keep translations concise. Omit "box" when "id" is given. Omit numbers and formulas.
+Text visible in an image but NOT in LINES (pictures, charts, scans) gets "id":null and a tight "box".`}];
+ for(const g of group){
+  const k=(v,s)=>Math.round(v/s*1000),H=g.c.height,W=g.c.width;
+  parts.push({text:`PAGE ${g.n} LINES: ${JSON.stringify(g.lines.map((l,i)=>[i,l.text,[k(l.y0,H),k(l.x0,W),k(l.y1,H),k(l.x1,W)]]))}`},
+   {inlineData:{mimeType:'image/jpeg',data:g.orig.split(',')[1]}});
+ }
+ try{
+  const blocks=await ask(key,parts);
+  const missing=[];
+  for(const g of group)g.lines.forEach((l,i)=>{
+   if(/\p{L}{3}/u.test(l.text)&&!blocks.some(b=>+b.p===g.n&&b.id!=null&&+b.id===i&&b.text))missing.push([g.n,i,l.text]);
+  });
+  if(missing.length&&!stop)try{
+   say('Перевожу пропущенные абзацы: '+missing.length);
+   const extra=await ask(key,[{text:`Translate into the language named in Russian as "${$('lang').value}". Glossary: ${$('gloss').value||'none'}. Input items are [page, id, text]. Return JSON {"blocks":[{"p":page,"id":id,"text":"translation"}]}, one for every item.\n${JSON.stringify(missing)}`}]);
+   blocks.unshift(...extra);
+  }catch(e){}
+  group.forEach(g=>paint(g,blocks.filter(b=>+b.p===g.n)));
+ }catch(e){
+  if(group.length>1&&!stop&&e.message.startsWith('Не удалось разобрать')){
+   for(const g of group)await translate([g],key);
+  }else if(!stop&&e.message.startsWith('Не удалось разобрать')){
+   const g=group[0];
+   done[g.n]={w:g.pt.width,h:g.pt.height,orig:g.orig,out:g.orig,warn:true};show(g.n);
+  }else throw e;
+ }
+}
+
+async function run(nums,again){
+ const key=$('key').value.trim();
+ if(busy)return;
+ if(!key)return say('Сначала вставьте ключ.');
+ if(!pdf)return say('Сначала выберите PDF-файл.');
+ try{localStorage.setItem('gkey',key)}catch(e){}
+ const lock=v=>{busy=v;stop=false;['go','file','lang','key','gloss','batch','from','to'].forEach(i=>$(i).disabled=v);$('stop').disabled=!v;$('save').disabled=v||!Object.keys(done).length};
+ lock(true);
+ let wake;try{wake=await navigator.wakeLock.request('screen')}catch(e){}
+ try{
+  say('Готовлю страницы…');
+  const queue=[];
+  for(const n of nums){
+   const saved=!again&&(done[n]&&!done[n].warn?done[n]:await load(n));
+   if(saved){done[n]=saved;show(n)}else queue.push(n);
+  }
+  $('bar').max=nums.length;$('bar').value=nums.length-queue.length;
+  if(queue.length){await loadModels(key)}
+  const size=+$('batch').value,start=Date.now();let count=0;
+  while(queue.length&&!stop){
+   const group=[];
+   for(const n of queue.slice(0,size))group.push(await prepare(n));
+   const left=count?', осталось около '+Math.ceil((Date.now()-start)/count*queue.length/60000)+' мин':'';
+   say(`Перевожу страницы ${group.map(g=>g.n).join(', ')} (готово ${nums.length-queue.length} из ${nums.length}${left})`);
+   await translate(group,key);
+   queue.splice(0,group.length);count+=group.length;$('bar').value=nums.length-queue.length;
+  }
+  say(queue.length?'Остановлено. Нажмите «Перевести», чтобы продолжить.':'Готово. Проверьте страницы и скачайте PDF.');
+ }catch(e){
+  say(e.message);
+  if(e.message.includes('лимит'))$('limit').open=true;
+ }
+ lock(false);
+ wake?.release();
+ const bad=Object.keys(done).filter(n=>done[n].warn);
+ if(bad.length)say(msg+' Проверьте страницы: '+bad.join(', ')+'.');
+}
+
+$('keep').onclick=()=>{
+ const nums=Object.keys(done).filter(n=>!done[n].warn);
+ if(!nums.length)return say('Пока нечего сохранять.');
+ const rows=[JSON.stringify({pages:pdf.numPages})+'\n',...nums.map(n=>JSON.stringify({n:+n,w:done[n].w,h:done[n].h,out:done[n].out})+'\n')];
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(rows,{type:'text/plain'}));
+ a.download='progress_'+fileName+'_'+nums.length+'str.txt';a.click();
+};
+$('restore').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';
+ if(!f)return;
+ if(busy)return say('Сначала остановите перевод.');
+ if(!pdf)return say('Сначала выберите тот же PDF, потом файл прогресса.');
+ try{
+  const rows=(await f.text()).trim().split('\n').map(r=>JSON.parse(r));
+  if(rows[0].pages!==pdf.numPages)return say('Этот прогресс от другой книги: не совпадает число страниц.');
+  for(const p of rows.slice(1)){done[p.n]={w:p.w,h:p.h,out:p.out,orig:p.out};show(p.n)}
+  $('save').disabled=false;
+  say(`Загружено страниц: ${rows.length-1}. Нажмите «Перевести», чтобы продолжить.`);
+ }catch(err){say('Не удалось прочитать файл прогресса.')}
+};
+
+$('go').onclick=()=>{
+ if(!pdf)return say('Сначала выберите PDF-файл.');
+ const a=Math.max(1,+$('from').value||1),b=Math.min(pdf.numPages,+$('to').value||pdf.numPages);
+ if(a>b)return say('Проверьте номера страниц.');
+ run(Array.from({length:b-a+1},(_,i)=>a+i));
+};
+
+$('save').onclick=()=>{
+ let doc;
+ for(const p of Object.keys(done).sort((a,b)=>a-b).map(n=>done[n])){
+  const o=p.w>p.h?'landscape':'portrait';
+  if(doc)doc.addPage([p.w,p.h],o);else doc=new jspdf.jsPDF({unit:'pt',format:[p.w,p.h],orientation:o});
+  doc.addImage(p.out,'JPEG',0,0,p.w,p.h);
+ }
+ doc.save('perevod_'+fileName);
+};
+</script>
+</body>
+</html>
